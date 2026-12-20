@@ -13,6 +13,8 @@ const io = new Server(server, { maxHttpBufferSize: 1e5 });
 
 const rid = () => crypto.randomBytes(6).toString('hex');
 const TEAM = { wolf: 'wolf', alpha: 'wolf', seer: 'village', guard: 'village', witch: 'village', hunter: 'village', villager: 'village' };
+const REVEAL_ON_DEATH = true; // true: người chết lộ vai ngay
+const NCHAR = 12;
 const DUR = { night: 30, witch: 15, day: 120, vote: 30, hunter: 15 };
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n);
@@ -24,7 +26,14 @@ let lobbyChat = [];
 let G = null;
 
 const online = u => u && u.sockets.size > 0;
-const lobbyList = () => [...users.values()].filter(u => u.joined && u.name && online(u)).map(u => ({ id: u.id, name: u.name }));
+const lobbyList = () => [...users.values()].filter(u => u.joined && u.name && online(u)).map(u => ({ id: u.id, name: u.name, av: u.av }));
+function freeAv(u, want) {
+  const taken = new Set(lobbyList().filter(p => p.id !== u.id).map(p => p.av));
+  if (Number.isInteger(want) && want >= 0 && want < NCHAR && !taken.has(want)) return want;
+  if (Number.isInteger(u.av) && !taken.has(u.av)) return u.av;
+  for (let i = 0; i < NCHAR; i++) if (!taken.has(i)) return i;
+  return Math.floor(Math.random() * NCHAR);
+}
 const onlineIds = () => [...users.values()].filter(online).map(u => u.id);
 const toUser = (id, ev, data) => { const u = byId.get(id); if (u) for (const s of u.sockets) s.emit(ev, data); };
 const active = () => G && G.ph !== 'end';
@@ -33,7 +42,9 @@ function sendLobby() { io.emit('lobby', { list: lobbyList(), online: onlineIds()
 
 /* ---------- game ---------- */
 const pById = id => G.players.find(p => p.id === id);
+const RN = { wolf: 'Sói thường', alpha: 'Sói đầu đàn', seer: 'Tiên tri', guard: 'Bảo vệ', witch: 'Phù thủy', hunter: 'Thợ săn', villager: 'Dân làng' };
 const nm = id => { const p = pById(id); return p ? p.name : '?'; };
+const nmr = id => { const p = pById(id); return p ? p.name + (REVEAL_ON_DEATH ? ' (' + RN[p.role] + ')' : '') : '?'; };
 const aliveP = () => G.players.filter(p => p.alive);
 const isWolf = p => TEAM[p.role] === 'wolf';
 const pk = () => G.gid + '.' + G.ph + '.' + G.day + '.' + G.rv;
@@ -48,7 +59,7 @@ function startGame() {
   shuffle(roles);
   G = {
     gid: rid(), ph: 'night', day: 1, rv: 0, until: Date.now() + DUR.night * 1000,
-    players: pl.map((p, i) => ({ id: p.id, name: p.name, role: roles[i], alive: true })),
+    players: pl.map((p, i) => ({ id: p.id, name: p.name, av: p.av, role: roles[i], alive: true })),
     acts: {}, guardLast: null, guarded: null, heal: true, poison: true, seer: [], victim: null,
     log: [], tied: null, hq: [], after: null, win: null, chat: { pub: [], wolf: [], dead: [] }
   };
@@ -104,11 +115,11 @@ function advance() {
     }
     const d = []; if (G.victim && G.victim !== G.guarded && !healed) d.push(G.victim); if (pois && !d.includes(pois)) d.push(pois);
     G.victim = null; G.guarded = null;
-    addLog(d.length ? 'Sáng ngày ' + G.day + ': ' + d.map(nm).join(', ') + ' đã chết đêm qua.' : 'Sáng ngày ' + G.day + ': đêm qua bình yên, không ai chết.');
+    addLog(d.length ? 'Sáng ngày ' + G.day + ': ' + d.map(nmr).join(', ') + ' đã chết đêm qua.' : 'Sáng ngày ' + G.day + ': đêm qua bình yên, không ai chết.');
     kill(d, 'day');
   } else if (G.ph === 'hunter') {
     const h = G.hq.shift(); const t = pById(a[h]);
-    if (t && t.alive && t.id !== h) { addLog('Thợ săn ' + nm(h) + ' đã bắn chết ' + t.name + '.'); kill([t.id], G.after); }
+    if (t && t.alive && t.id !== h) { addLog('Thợ săn ' + nm(h) + ' đã bắn chết ' + nmr(t.id) + '.'); kill([t.id], G.after); }
     else { addLog('Thợ săn ' + nm(h) + ' không bắn ai.'); if (G.hq.length) setPhase('hunter', DUR.hunter); else next(G.after); }
   } else if (G.ph === 'day') {
     G.tied = null; setPhase('vote', DUR.vote);
@@ -127,7 +138,7 @@ function advance() {
         addLog('Hòa phiếu giữa ' + G.tied.map(nm).join(', ') + (top.includes('none') ? ' và "không treo ai"' : '') + '. Bỏ phiếu lại.');
         setPhase('vote', DUR.vote);
       } else { addLog('Lại hòa phiếu. Không ai bị treo cổ hôm nay.'); next('vote'); }
-    } else { addLog(nm(top[0]) + ' đã bị dân làng treo cổ.'); kill([top[0]], 'vote'); }
+    } else { addLog(nmr(top[0]) + ' đã bị dân làng treo cổ.'); kill([top[0]], 'vote'); }
   }
 }
 function canAct(p) {
@@ -155,7 +166,7 @@ function pubState() {
   if (G.ph === 'vote') for (const k in G.acts) if (typeof G.acts[k] === 'string') votes[k] = G.acts[k];
   return {
     gid: G.gid, ph: G.ph, day: G.day, rv: G.rv, left: Math.max(0, G.until - Date.now()),
-    pl: G.players.map(p => end ? { id: p.id, n: p.name, a: p.alive ? 1 : 0, r: p.role } : { id: p.id, n: p.name, a: p.alive ? 1 : 0 }),
+    pl: G.players.map(p => (end || (REVEAL_ON_DEATH && !p.alive)) ? { id: p.id, n: p.name, av: p.av, a: p.alive ? 1 : 0, r: p.role } : { id: p.id, n: p.name, av: p.av, a: p.alive ? 1 : 0 }),
     votes, tied: G.tied, skip: G.ph === 'day' ? Object.values(G.acts).filter(v => v === 'skip').length : 0,
     log: G.log, win: G.win, hq: G.ph === 'hunter' ? G.hq[0] : null
   };
@@ -193,7 +204,8 @@ io.on('connection', s => {
     sendLobby();
   });
   const me = () => s.data.user;
-  s.on('join', d => { const u = me(); if (!u) return; const n = clean(d?.name, 20); if (!n) return; u.name = n; u.joined = true; sendLobby(); });
+  s.on('join', d => { const u = me(); if (!u) return; const n = clean(d?.name, 20); if (!n) return; u.name = n; u.av = freeAv(u, d?.av); u.joined = true; sendLobby(); });
+  s.on('avatar', d => { const u = me(); if (!u || !u.joined) return; const i = d?.i; if (!Number.isInteger(i) || i < 0 || i >= NCHAR) return; if (freeAv(u, i) === i) { u.av = i; sendLobby(); } });
   s.on('leave', () => { const u = me(); if (!u) return; u.joined = false; sendLobby(); });
   s.on('start', () => { const u = me(); if (!u || !u.joined) return; startGame(); });
   s.on('act', d => {
