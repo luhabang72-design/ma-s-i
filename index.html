@@ -95,6 +95,8 @@ ul.rules li{margin:3px 0}
 .plist{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 .chip{background:var(--panel2);border-radius:999px;padding:6px 12px;font-weight:600}
 .chip.me{background:var(--gold);color:#241a00}
+.reveal{display:flex;gap:20px;align-items:center;flex-wrap:wrap}.reveal .big{width:140px;height:140px;flex:none;animation:pop .6s ease-out}.reveal p{margin:6px 0}
+@keyframes pop{from{transform:scale(.3) rotate(-12deg);opacity:0}to{transform:none;opacity:1}}
 .win{font-size:28px;font-weight:800;line-height:1.1}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -157,8 +159,8 @@ ul.rules li{margin:3px 0}
         <ul class="rules">
           <li>6 đến 12 người. Game tự làm quản trò và chia vai bí mật.</li>
           <li>6 đến 8 người: 2 Sói thường. 9 đến 12 người: 2 Sói thường và 1 Sói đầu đàn.</li>
-          <li>Tiên tri, Bảo vệ, Phù thủy, Thợ săn mỗi vai 1 người, còn lại là Dân làng.</li>
-          <li>Đêm 30 giây (Phù thủy thêm 15 giây), thảo luận 2 phút, bỏ phiếu 30 giây.</li>
+          <li>Tiên tri, Bảo vệ, Thợ săn mỗi vai 1 người. Từ 9 người có thêm Phù thủy. Còn lại là Dân làng.</li>
+          <li>Đêm 30 giây (có Phù thủy thì thêm 15 giây), thảo luận 2 phút, bỏ phiếu 30 giây.</li>
           <li>Hòa phiếu thì bỏ phiếu lại. Hòa lần 2 thì không ai bị treo.</li>
           <li>Người chết chỉ chat được với người chết.</li>
           <li>Dân thắng khi treo hết Sói. Sói thắng khi số Sói bằng số người còn lại, hoặc khi hết ngày 7 mà vẫn còn Sói.</li>
@@ -203,7 +205,7 @@ const ROLE={
   hunter:{n:'Thợ săn',s:'H',c:'#e0a14a',team:'village',d:'Khi chết (bị cắn, bị độc hay bị treo) được bắn chết một người.'},
   villager:{n:'Dân làng',s:'D',c:'#9aa3c7',team:'village',d:'Không có khả năng đặc biệt. Hãy suy luận và bỏ phiếu đúng người.'}
 };
-const PHN={night:'Đêm',witch:'Đêm',day:'Ngày',vote:'Bỏ phiếu',hunter:'Thợ săn',end:'Kết thúc'};
+const PHN={intro:'Nhận vai',night:'Đêm',witch:'Đêm',day:'Ngày',vote:'Bỏ phiếu',hunter:'Thợ săn',end:'Kết thúc'};
 const COLORS=['#f2c86b','#5fd0b5','#8b7cf6','#f08a5d','#7cc4f6','#d977c9','#a3e36b','#f6a5c0','#e8e26b','#6be3d2','#c4a3f6','#f6c27c'];
 const colorOf=id=>{let h=0;for(const ch of String(id))h=(h*31+ch.charCodeAt(0))>>>0;return COLORS[h%COLORS.length]};
 const initials=n=>String(n||'?').trim().split(/\s+/).slice(-2).map(w=>w[0]).join('').toUpperCase()||'?';
@@ -337,7 +339,7 @@ function soundForPub(d){
 }
 function soundMode(){
   if(lobbyMode()||!P)return'lobby';
-  if(P.ph==='end')return'lobby';
+  if(P.ph==='end'||P.ph==='intro')return'lobby';
   if(P.ph==='night'||P.ph==='witch')return'night';
   if(P.ph==='vote'||P.ph==='hunter')return'vote';
   return'day';
@@ -447,6 +449,7 @@ function headline(){
   if(lobbyMode())return'Làng đang tụ họp';
   const ph=P.ph;
   if(ph==='end')return P.win==='wolf'?'Phe Sói chiến thắng':'Dân làng chiến thắng';
+  if(ph==='intro')return'Xem vai của bạn';
   if(ph==='night'||ph==='witch')return'Đêm thứ '+P.day+'. Cả làng chìm vào giấc ngủ';
   if(ph==='day')return'Ngày thứ '+P.day+'. Ai là Sói?';
   if(ph==='vote')return P.tied?'Bỏ phiếu lại':'Ngày thứ '+P.day+'. Giờ phán xử';
@@ -485,6 +488,11 @@ function renderPrompt(){
     h='<div class="win" style="color:'+(P.win==='wolf'?'var(--red)':'var(--teal)')+'">'+(P.win==='wolf'?'Phe Sói thắng!':'Dân làng thắng!')+'</div><p class="mute">Vai của mọi người đã được lộ bên dưới.</p><div class="row"><button class="gold" id="toLobby" type="button">Về phòng chờ, chơi ván mới</button></div>';
   }else if(!inGame()){
     h='<p><b>'+PHN[ph]+' '+P.day+'.</b> Bạn đang xem ván này. Chờ ván sau để tham gia.</p>';
+  }else if(ph==='intro'&&V){
+    const R=ROLE[V.role];
+    h='<div class="reveal"><div class="big">'+roleSVG(V.role)+'</div><div><span class="mute">Vai của bạn là</span><div class="win" style="color:'+(R.team==='wolf'?'var(--red)':'var(--teal)')+'">'+R.n+'</div><p>'+R.d+'</p>'+
+      (V.mates?'<p><b>Đồng bọn:</b> '+V.mates.filter(m=>m.id!==me.id).map(m=>esc(nameOf(m.id))+(m.r==='alpha'?' (Sói đầu đàn)':'')).join(', ')+'</p>':'')+
+      '<p class="mute">Phe '+(R.team==='wolf'?'Sói: cắn dần dân làng mà không bị phát hiện.':'Dân làng: tìm và treo cổ hết Sói trong 7 ngày.')+' Đêm 1 bắt đầu khi hết giờ.</p></div></div>';
   }else if(a&&a.witch){
     const w=V.witch||{},vic=w.victim,c=cur||{};
     h='<p><b>Phù thủy thức dậy.</b> '+(vic?'Đêm nay Sói cắn <b>'+esc(nameOf(vic))+'</b>.':'Đêm nay Sói không cắn ai.')+'</p><div class="row">'+

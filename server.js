@@ -15,7 +15,7 @@ const rid = () => crypto.randomBytes(6).toString('hex');
 const TEAM = { wolf: 'wolf', alpha: 'wolf', seer: 'village', guard: 'village', witch: 'village', hunter: 'village', villager: 'village' };
 const REVEAL_ON_DEATH = true; // true: người chết lộ vai ngay
 const NCHAR = 12;
-const DUR = { night: 30, witch: 15, day: 120, vote: 30, hunter: 15 };
+const DUR = { intro: 10, night: 30, witch: 15, day: 120, vote: 30, hunter: 15 };
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n);
 
@@ -54,16 +54,17 @@ function startGame() {
   if (pl.length < 6 || pl.length > 12 || active()) return;
   const roles = ['wolf', 'wolf'];
   if (pl.length >= 9) roles.push('alpha');
-  roles.push('seer', 'guard', 'witch', 'hunter');
+  roles.push('seer', 'guard', 'hunter');
+  if (pl.length >= 9) roles.push('witch');
   while (roles.length < pl.length) roles.push('villager');
   shuffle(roles);
   G = {
-    gid: rid(), ph: 'night', day: 1, rv: 0, until: Date.now() + DUR.night * 1000,
+    gid: rid(), ph: 'intro', day: 1, rv: 0, until: Date.now() + DUR.intro * 1000,
     players: pl.map((p, i) => ({ id: p.id, name: p.name, av: p.av, role: roles[i], alive: true })),
     acts: {}, guardLast: null, guarded: null, heal: true, poison: true, seer: [], victim: null,
     log: [], tied: null, hq: [], after: null, win: null, chat: { pub: [], wolf: [], dead: [] }
   };
-  addLog('Ván mới bắt đầu với ' + pl.length + ' người. Đêm 1 buông xuống, mọi người nhắm mắt.');
+  addLog('Ván mới bắt đầu với ' + pl.length + ' người. Mọi người có 10 giây để xem vai của mình.');
   for (const s of io.sockets.sockets.values()) sendHistory(s);
   broadcast();
 }
@@ -94,19 +95,8 @@ function next(after) {
   G.day++; G.rv = 0; G.tied = null; addLog('Đêm ' + G.day + ' buông xuống.'); setPhase('night', DUR.night);
 }
 function maxPick(cnt) { const ks = Object.keys(cnt); if (!ks.length) return null; const m = Math.max(...ks.map(k => cnt[k])); const top = ks.filter(k => cnt[k] === m); return top[Math.floor(Math.random() * top.length)]; }
-function advance() {
+function resolveNight() {
   const a = G.acts;
-  if (G.ph === 'night') {
-    const cnt = {};
-    for (const w of aliveP().filter(isWolf)) { const t = pById(a[w.id]); if (t && t.alive && !isWolf(t)) cnt[t.id] = (cnt[t.id] || 0) + 1; }
-    G.victim = maxPick(cnt);
-    const seer = G.players.find(p => p.role === 'seer' && p.alive);
-    if (seer) { const t = pById(a[seer.id]); if (t && t.alive && t.id !== seer.id) G.seer.push({ id: t.id, w: t.role === 'wolf' ? 1 : 0, d: G.day }); }
-    const guard = G.players.find(p => p.role === 'guard' && p.alive); G.guarded = null;
-    if (guard) { const t = pById(a[guard.id]); if (t && t.alive && t.id !== G.guardLast) G.guarded = t.id; }
-    G.guardLast = G.guarded;
-    setPhase('witch', DUR.witch);
-  } else if (G.ph === 'witch') {
     const w = G.players.find(p => p.role === 'witch' && p.alive); let healed = false, pois = null;
     if (w) {
       const v = a[w.id] || {};
@@ -117,6 +107,23 @@ function advance() {
     G.victim = null; G.guarded = null;
     addLog(d.length ? 'Sáng ngày ' + G.day + ': ' + d.map(nmr).join(', ') + ' đã chết đêm qua.' : 'Sáng ngày ' + G.day + ': đêm qua bình yên, không ai chết.');
     kill(d, 'day');
+}
+function advance() {
+  const a = G.acts;
+  if (G.ph === 'intro') {
+    addLog('Đêm 1 buông xuống, mọi người nhắm mắt.'); setPhase('night', DUR.night);
+  } else if (G.ph === 'night') {
+    const cnt = {};
+    for (const w of aliveP().filter(isWolf)) { const t = pById(a[w.id]); if (t && t.alive && !isWolf(t)) cnt[t.id] = (cnt[t.id] || 0) + 1; }
+    G.victim = maxPick(cnt);
+    const seer = G.players.find(p => p.role === 'seer' && p.alive);
+    if (seer) { const t = pById(a[seer.id]); if (t && t.alive && t.id !== seer.id) G.seer.push({ id: t.id, w: t.role === 'wolf' ? 1 : 0, d: G.day }); }
+    const guard = G.players.find(p => p.role === 'guard' && p.alive); G.guarded = null;
+    if (guard) { const t = pById(a[guard.id]); if (t && t.alive && t.id !== G.guardLast) G.guarded = t.id; }
+    G.guardLast = G.guarded;
+    if (G.players.some(p => p.role === 'witch')) setPhase('witch', DUR.witch); else resolveNight();
+  } else if (G.ph === 'witch') {
+    resolveNight();
   } else if (G.ph === 'hunter') {
     const h = G.hq.shift(); const t = pById(a[h]);
     if (t && t.alive && t.id !== h) { addLog('Thợ săn ' + nm(h) + ' đã bắn chết ' + nmr(t.id) + '.'); kill([t.id], G.after); }
