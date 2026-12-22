@@ -9,7 +9,7 @@ const app = express();
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 app.get('/healthz', (req, res) => res.send('ok'));
 const server = http.createServer(app);
-const io = new Server(server, { maxHttpBufferSize: 1e5 });
+const io = new Server(server, { maxHttpBufferSize: 8e5 });
 
 const rid = () => crypto.randomBytes(6).toString('hex');
 const TEAM = { wolf: 'wolf', alpha: 'wolf', seer: 'village', guard: 'village', witch: 'village', hunter: 'village', villager: 'village' };
@@ -70,6 +70,7 @@ function startGame() {
 }
 function pushChat(ch, m) {
   const list = G.chat[ch]; list.push(m); if (list.length > 150) list.shift();
+  const vs = list.filter(x => x.voice); if (vs.length > 15) { const old = vs[0]; old.voice = null; old.t = '(tin thoại cũ đã xóa)'; }
   const d = { gid: G.gid, ch, ...m };
   if (ch === 'pub') io.emit('chat', d);
   else if (ch === 'wolf') for (const p of G.players.filter(isWolf)) toUser(p.id, 'chat', d);
@@ -229,20 +230,32 @@ io.on('connection', s => {
     broadcast();
   });
   let lastChat = 0;
+  function deliver(u, ch, m) {
+    if (!active()) {
+      if (!u.joined && !(G && pById(u.id))) return;
+      const msg = { ...m, n: u.name }; lobbyChat.push(msg); if (lobbyChat.length > 100) lobbyChat.shift();
+      const lv = lobbyChat.filter(x => x.voice); if (lv.length > 10) { lv[0].voice = null; lv[0].t = '(tin thoại cũ đã xóa)'; }
+      io.emit('chat', { gid: 'lobby', ch: 'pub', ...msg }); return;
+    }
+    const p = pById(u.id); if (!p) return;
+    if (ch === 'pub') { if (!p.alive || G.ph === 'night' || G.ph === 'witch') return; pushChat('pub', m); }
+    else if (ch === 'wolf') { if (!p.alive || !isWolf(p)) return; pushChat('wolf', m); }
+    else if (ch === 'dead') { if (p.alive) return; pushChat('dead', m); }
+  }
   s.on('chat', d => {
     const u = me(); if (!u || !d) return;
     const now = Date.now(); if (now - lastChat < 400) return; lastChat = now;
     const t = clean(d.t, 200); if (!t) return;
-    const m = { mid: rid(), from: u.id, t };
-    if (!active()) {
-      if (!u.joined && !(G && pById(u.id))) return;
-      const msg = { ...m, n: u.name }; lobbyChat.push(msg); if (lobbyChat.length > 100) lobbyChat.shift();
-      io.emit('chat', { gid: 'lobby', ch: 'pub', ...msg }); return;
-    }
-    const p = pById(u.id); if (!p) return;
-    if (d.ch === 'pub') { if (!p.alive || G.ph === 'night' || G.ph === 'witch') return; pushChat('pub', m); }
-    else if (d.ch === 'wolf') { if (!p.alive || !isWolf(p)) return; pushChat('wolf', m); }
-    else if (d.ch === 'dead') { if (p.alive) return; pushChat('dead', m); }
+    deliver(u, d.ch, { mid: rid(), from: u.id, t });
+  });
+  let lastVoice = 0;
+  s.on('voice', d => {
+    const u = me(); if (!u || !d) return;
+    const now = Date.now(); if (now - lastVoice < 1500) return; lastVoice = now;
+    const data = d.data; const mime = String(d.mime || '');
+    if (!Buffer.isBuffer(data) || data.length < 200 || data.length > 700000 || !/^audio\/[a-z0-9.+-]+(;.*)?$/i.test(mime) || mime.length > 80) return;
+    const dur = Math.max(1, Math.min(20, Math.round(+d.dur || 1)));
+    deliver(u, d.ch, { mid: rid(), from: u.id, t: '', voice: { mime, dur, data } });
   });
   s.on('disconnect', () => { const u = me(); if (u) { u.sockets.delete(s); sendLobby(); } });
 });

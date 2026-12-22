@@ -90,6 +90,9 @@ aside{display:flex;flex-direction:column;gap:16px}
 .m.mine{background:#2b2f5c}
 #chatForm{display:flex;gap:8px;margin-top:8px}
 #chatForm input{flex:1}
+#micBtn.rec{flex:1;background:var(--red);color:#fff;animation:blink 1s infinite}@keyframes blink{50%{opacity:.6}}
+.m audio{display:block;width:100%;max-width:260px;height:36px;margin-top:4px}
+.m .vd{font-size:12px;color:var(--mute)}
 ul.rules{margin:8px 0 0;padding-left:20px;font-size:15px}
 ul.rules li{margin:3px 0}
 .plist{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
@@ -183,6 +186,8 @@ ul.rules li{margin:3px 0}
       <div id="msgs"></div>
       <form id="chatForm">
         <input id="chatIn" maxlength="200" placeholder="Nhắn tin..." autocomplete="off">
+        <button type="button" id="micBtn" aria-label="Ghi âm tin thoại" title="Bấm để nói, bấm lần nữa để gửi">Ghi âm</button>
+        <button type="button" id="micCancel" hidden>Hủy</button>
         <button class="gold" id="chatBtn" type="submit">Gửi</button>
       </form>
     </div>
@@ -547,10 +552,14 @@ function renderChat(){
   const chs=chatChannels();if(!chs.includes(tab))tab=chs[0];unread[tab]=0;
   $('#tabs').innerHTML=chs.map(c=>'<button type="button" data-t="'+c+'" class="'+(c===tab?'cur':'')+'">'+TABN[c]+(unread[c]?' ('+unread[c]+')':'')+'</button>').join('');
   const list=chat[key(chatGid(),tab)]||[];
-  const box=$('#msgs');const atEnd=box.scrollHeight-box.scrollTop-box.clientHeight<60;
-  box.innerHTML=list.length?list.map(m=>m.sys?'<div class="m sys">'+esc(m.t)+'</div>':'<div class="m'+(m.from===me.id?' mine':'')+'"><b>'+esc(m.n||nameOf(m.from))+':</b> '+esc(m.t)+'</div>').join(''):'<div class="mute">Chưa có tin nhắn.</div>';
-  if(atEnd)box.scrollTop=box.scrollHeight;
-  const ok=canChat();$('#chatIn').disabled=!ok;$('#chatBtn').disabled=!ok;
+  const box=$('#msgs');const sig=chatGid()+'|'+tab+'|'+list.length+'|'+(list.length?list[list.length-1].mid:'');
+  if(box.dataset.sig!==sig){box.dataset.sig=sig;
+    const atEnd=box.scrollHeight-box.scrollTop-box.clientHeight<60;
+    box.innerHTML=list.length?list.map((m,i)=>m.sys?'<div class="m sys">'+esc(m.t)+'</div>':'<div class="m'+(m.from===me.id?' mine':'')+'"><b>'+esc(m.n||nameOf(m.from))+':</b> '+(m.voice?'<span class="vd">Tin thoại '+(m.voice.dur|0)+' giây</span><audio controls preload="none" data-i="'+i+'"></audio>':esc(m.t))+'</div>').join(''):'<div class="mute">Chưa có tin nhắn.</div>';
+    for(const a of box.querySelectorAll('audio[data-i]')){const m=list[+a.dataset.i];if(!m||!m.voice)continue;
+      try{if(!m._url)m._url=URL.createObjectURL(new Blob([m.voice.data],{type:String(m.voice.mime).split(';')[0]}));a.src=m._url}catch(e){}}
+    if(atEnd)box.scrollTop=box.scrollHeight;}
+  const ok=canChat();$('#chatIn').disabled=!ok;$('#chatBtn').disabled=!ok;$('#micBtn').disabled=!ok&&!REC.on;if(!ok&&REC.on)REC.cancel();
   $('#chatIn').placeholder=ok?(tab==='wolf'?'Bàn với bầy Sói...':tab==='dead'?'Nói chuyện với người chết...':'Nhắn tin...'):(chatGid()==='lobby'?'Vào phòng để chat':(P.ph==='night'||P.ph==='witch')&&tab==='pub'?'Ban đêm làng không được nói chuyện':'Bạn không chat được ở đây');
 }
 function render(){
@@ -565,6 +574,31 @@ function render(){
   SND.music(soundMode());
 }
 setInterval(()=>{renderTimer();if(!lobbyMode()&&P&&P.ph!=='end'){const s=Math.ceil(left()/1000);if(s!==lastTick){lastTick=s;if(s>0&&s<=5)SND.play('tick')}}},250);
+
+/* ---------- tin thoại ---------- */
+const REC={on:false,mr:null,chunks:[],t0:0,timer:null,ch:'pub',stream:null,
+  async start(){
+    if(!navigator.mediaDevices||!window.MediaRecorder){alertBox('Trình duyệt này không hỗ trợ ghi âm.');return}
+    try{this.stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){alertBox('Bạn cần cho phép dùng micro để gửi tin thoại.');return}
+    const types=['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4','audio/webm'];
+    const mime=types.find(t=>MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported(t))||'';
+    try{this.mr=new MediaRecorder(this.stream,mime?{mimeType:mime,audioBitsPerSecond:24000}:undefined)}catch(e){this.mr=new MediaRecorder(this.stream)}
+    this.chunks=[];this.ch=tab;this.send=true;
+    this.mr.ondataavailable=e=>{if(e.data&&e.data.size)this.chunks.push(e.data)};
+    this.mr.onstop=async()=>{this.stream.getTracks().forEach(t=>t.stop());const dur=(Date.now()-this.t0)/1000;
+      if(this.send&&dur>=0.7&&this.chunks.length){const blob=new Blob(this.chunks,{type:this.mr.mimeType||mime||'audio/webm'});
+        if(blob.size>650000){alertBox('Tin thoại quá dài.');}else sock.emit('voice',{ch:this.ch,mime:blob.type||'audio/webm',dur,data:await blob.arrayBuffer()})}
+      this.ui(false)};
+    this.mr.start();this.on=true;this.t0=Date.now();this.ui(true);
+    this.timer=setInterval(()=>{const s=(Date.now()-this.t0)/1000;$('#micBtn').textContent='Đang ghi '+Math.floor(s)+'s, bấm để gửi';if(s>=20)this.stop()},250);
+  },
+  stop(){if(this.mr&&this.on){this.on=false;clearInterval(this.timer);try{this.mr.stop()}catch(e){this.ui(false)}}},
+  cancel(){this.send=false;this.stop()},
+  ui(r){this.on=r;const b=$('#micBtn');b.classList.toggle('rec',r);b.textContent=r?'Đang ghi 0s, bấm để gửi':'Ghi âm';$('#micCancel').hidden=!r;$('#chatIn').hidden=r;$('#chatBtn').hidden=r;if(!r)renderChat()}
+};
+function alertBox(t){const n=$('#notice');n.innerHTML='<div class="warn">'+esc(t)+'</div>';setTimeout(()=>{if(n.textContent===t)renderNotice()},4000)}
+$('#micBtn').addEventListener('click',()=>{if(REC.on)REC.stop();else if(canChat())REC.start()});
+$('#micCancel').addEventListener('click',()=>REC.cancel());
 
 /* ---------- events ---------- */
 for(const ev of ['pointerdown','keydown'])addEventListener(ev,()=>{SND.init();SND.music(soundMode())},true);
