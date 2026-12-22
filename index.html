@@ -100,6 +100,7 @@ ul.rules li{margin:3px 0}
 .chip.me{background:var(--gold);color:#241a00}
 .reveal{display:flex;gap:20px;align-items:center;flex-wrap:wrap}.reveal .big{width:140px;height:140px;flex:none;animation:pop .6s ease-out}.reveal p{margin:6px 0}
 @keyframes pop{from{transform:scale(.3) rotate(-12deg);opacity:0}to{transform:none;opacity:1}}
+.roomcode{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}.roomcode .code{font-size:40px;font-weight:800;letter-spacing:8px;line-height:1.1;color:var(--gold)}
 .win{font-size:28px;font-weight:800;line-height:1.1}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -144,13 +145,30 @@ ul.rules li{margin:3px 0}
   <section>
     <div id="notice"></div>
 
-    <div id="lobby">
+    <div id="home">
+      <div class="box">
+        <h3>Chơi Ma Sói cùng bạn bè</h3>
+        <p class="mute" style="margin:0 0 12px">Tạo phòng mới rồi gửi mã hoặc link cho bạn bè, hoặc nhập mã phòng bạn bè gửi để vào.</p>
+        <div class="row"><button class="main" id="createBtn" type="button">Tạo phòng mới</button></div>
+        <form id="codeForm" class="row" style="margin-top:14px">
+          <input id="codeIn" maxlength="6" placeholder="Nhập mã phòng, ví dụ AB3K" autocomplete="off" style="flex:1;min-width:160px;text-transform:uppercase;letter-spacing:2px">
+          <button class="gold" type="submit">Vào phòng</button>
+        </form>
+        <p id="codeErr" class="mute" style="color:var(--red);margin:8px 0 0" hidden></p>
+      </div>
+    </div>
+
+    <div id="lobby" hidden>
+      <div class="box roomcode">
+        <div><span class="mute">Mã phòng</span><div class="code" id="roomCode">----</div></div>
+        <div class="row"><button type="button" id="copyBtn" class="gold">Sao chép link mời</button><button type="button" id="exitBtn">Về trang chủ</button></div>
+      </div>
       <div class="box">
         <h3>Vào phòng chờ</h3>
         <form id="nameForm" class="row">
           <input id="nameIn" maxlength="20" placeholder="Tên của bạn trong game" autocomplete="off" style="flex:1;min-width:180px">
           <button class="main" id="joinBtn" type="submit">Vào phòng</button>
-          <button id="leaveBtn" type="button" hidden>Rời phòng</button>
+          <button id="leaveBtn" type="button" hidden title="Vẫn ở trong phòng để xem và chat, nhưng không tham gia ván">Chỉ đứng xem</button>
         </form>
         <p class="mute" style="margin:12px 0 0" id="avHint">Chọn nhân vật của bạn:</p>
         <div id="avPick"></div>
@@ -219,7 +237,7 @@ const initials=n=>String(n||'?').trim().split(/\s+/).slice(-2).map(w=>w[0]).join
 const saved=store.get('masoi.web')||{};
 const me={id:null,name:saved.name||'',joined:false,token:saved.token||null};
 let P=null,V=null,want=null,wantAt=0,dismissed=null,tab='pub',connected=false;
-let lobby=[],onlineSet=new Set();
+let lobby=[],onlineSet=new Set(),roomCode=null;
 const chat={};// key gid|ch -> list
 const unread={pub:0,wolf:0,dead:0};
 const key=(g,c)=>g+'|'+c;
@@ -227,10 +245,22 @@ const key=(g,c)=>g+'|'+c;
 const sock=io({transports:['websocket','polling']});
 sock.on('connect',()=>{connected=true;sock.emit('hello',{token:me.token,name:me.name});render()});
 sock.on('disconnect',()=>{connected=false;render()});
-sock.on('hello',d=>{me.id=d.id;me.token=d.token;if(d.name&&!me.name)me.name=d.name;me.joined=d.joined;
+sock.on('hello',d=>{me.id=d.id;me.token=d.token;if(d.name&&!me.name)me.name=d.name;
   store.set('masoi.web',{token:me.token,name:me.name});
-  if(me.name&&!d.joined&&store.get('masoi.joined'))sock.emit('join',{name:me.name,av:store.get('masoi.av')});
+  const want=hashCode()||roomCode||store.get('masoi.room');if(want)sock.emit('enter',{code:want});
   render()});
+const hashCode=()=>String(location.hash||'').replace('#','').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6);
+function resetRoom(){P=null;V=null;want=null;dismissed=null;lobby=[];for(const k in chat)delete chat[k];tab='pub';me.joined=false;$('#msgs').dataset.sig=''}
+sock.on('room',d=>{
+  if(!d){roomCode=null;resetRoom();store.set('masoi.room',null);try{history.replaceState(null,'',location.pathname)}catch(e){}render();return}
+  if(d.code!==roomCode)resetRoom();
+  roomCode=d.code;me.joined=!!d.joined;store.set('masoi.room',d.code);$('#codeErr').hidden=true;
+  if(location.hash!=='#'+d.code){try{history.replaceState(null,'','#'+d.code)}catch(e){location.hash=d.code}}
+  const j=store.get('masoi.joinedRoom');if(me.name&&!d.joined&&j===d.code)sock.emit('join',{name:me.name,av:store.get('masoi.av')});
+  render()});
+sock.on('noroom',d=>{if(store.get('masoi.room')===d.code)store.set('masoi.room',null);const e=$('#codeErr');e.textContent='Không tìm thấy phòng '+d.code+'. Kiểm tra lại mã, hoặc phòng đã đóng.';e.hidden=false;
+  if(hashCode()===d.code){try{history.replaceState(null,'',location.pathname)}catch(x){}}render()});
+addEventListener('hashchange',()=>{const c=hashCode();if(c&&c!==roomCode)sock.emit('enter',{code:c})});
 sock.on('lobby',d=>{lobby=d.list||[];onlineSet=new Set(d.online||[]);me.joined=lobby.some(p=>p.id===me.id);render()});
 sock.on('pub',d=>{if(!d)return;if(!P||P.gid!==d.gid){V=null;want=null;tab='pub'}P={...d,recv:Date.now()};soundForPub(d);render()});
 sock.on('view',d=>{V=d;if(want&&want.pk===d.pk&&JSON.stringify(d.act)!==JSON.stringify(want.v)&&Date.now()-wantAt>1500)pushWant();render()});
@@ -254,7 +284,7 @@ function chatChannels(){
 }
 const chatGid=()=>lobbyMode()||!P||P.ph==='end'?'lobby':P.gid;
 function canChat(){
-  if(!connected)return false;
+  if(!connected||!roomCode)return false;
   if(chatGid()==='lobby')return me.joined||inGame();
   if(!inGame()||!V)return false;
   if(tab==='pub')return V.alive&&P.ph!=='night'&&P.ph!=='witch';
@@ -563,10 +593,11 @@ function renderChat(){
   $('#chatIn').placeholder=ok?(tab==='wolf'?'Bàn với bầy Sói...':tab==='dead'?'Nói chuyện với người chết...':'Nhắn tin...'):(chatGid()==='lobby'?'Vào phòng để chat':(P.ph==='night'||P.ph==='witch')&&tab==='pub'?'Ban đêm làng không được nói chuyện':'Bạn không chat được ở đây');
 }
 function render(){
-  const lm=lobbyMode();
-  $('#lobby').hidden=!lm;$('#game').hidden=lm;
+  const lm=lobbyMode(),home=!roomCode;
+  $('#home').hidden=!home;$('#lobby').hidden=home||!lm;$('#game').hidden=home||lm;
+  $('#roomCode').textContent=roomCode||'----';
   $('#banner').dataset.ph=lm?'lobby':P.ph;
-  $('#phase').textContent=lm?'Phòng chờ':(P.ph==='end'?'Kết thúc':PHN[P.ph]+' '+P.day+' / 7');
+  $('#phase').textContent=home?'Trang chủ':lm?'Phòng chờ '+roomCode:(P.ph==='end'?'Kết thúc':PHN[P.ph]+' '+P.day+' / 7');
   $('#headline').textContent=headline();
   renderNotice();renderTimer();
   if(lm)renderLobby();
@@ -601,6 +632,11 @@ $('#micBtn').addEventListener('click',()=>{if(REC.on)REC.stop();else if(canChat(
 $('#micCancel').addEventListener('click',()=>REC.cancel());
 
 /* ---------- events ---------- */
+$('#createBtn').addEventListener('click',()=>{if(connected)sock.emit('create')});
+$('#codeForm').addEventListener('submit',e=>{e.preventDefault();const c=$('#codeIn').value.toUpperCase().replace(/[^A-Z0-9]/g,'');if(c.length>=4)sock.emit('enter',{code:c})});
+$('#exitBtn').addEventListener('click',()=>{store.set('masoi.joinedRoom',null);sock.emit('exit')});
+$('#copyBtn').addEventListener('click',async()=>{const url=location.origin+location.pathname+'#'+roomCode;const b=$('#copyBtn');
+  try{await navigator.clipboard.writeText(url);b.textContent='Đã sao chép!'}catch(e){b.textContent=url}setTimeout(()=>{b.textContent='Sao chép link mời'},2500)});
 for(const ev of ['pointerdown','keydown'])addEventListener(ev,()=>{SND.init();SND.music(soundMode())},true);
 const sndBtn=$('#sndBtn'),volIn=$('#vol');
 const showSnd=()=>{sndBtn.textContent=SND.on?'Âm thanh: Bật':'Âm thanh: Tắt';sndBtn.classList.toggle('on',SND.on);volIn.value=Math.round(SND.vol*100)};
@@ -608,9 +644,9 @@ sndBtn.addEventListener('click',()=>{SND.init();SND.setOn(!SND.on);showSnd()});
 volIn.addEventListener('input',()=>{SND.init();SND.setVol(volIn.value/100);if(!SND.on){SND.setOn(true)}showSnd()});
 showSnd();
 if(me.name)$('#nameIn').value=me.name;
-$('#nameForm').addEventListener('submit',e=>{e.preventDefault();const n=$('#nameIn').value.trim().slice(0,20);if(!n)return;me.name=n;me.joined=true;store.set('masoi.web',{token:me.token,name:n});store.set('masoi.joined',true);sock.emit('join',{name:n,av:store.get('masoi.av')});render()});
+$('#nameForm').addEventListener('submit',e=>{e.preventDefault();const n=$('#nameIn').value.trim().slice(0,20);if(!n)return;me.name=n;me.joined=true;store.set('masoi.web',{token:me.token,name:n});store.set('masoi.joinedRoom',roomCode);sock.emit('join',{name:n,av:store.get('masoi.av')});render()});
 $('#avPick').addEventListener('click',e=>{const b=e.target.closest('[data-av]');if(!b||b.disabled)return;const i=+b.dataset.av;store.set('masoi.av',i);if(me.joined)sock.emit('avatar',{i});else renderLobby()});
-$('#leaveBtn').addEventListener('click',()=>{me.joined=false;store.set('masoi.joined',false);sock.emit('leave');render()});
+$('#leaveBtn').addEventListener('click',()=>{me.joined=false;store.set('masoi.joinedRoom',null);sock.emit('leave');render()});
 $('#startBox').addEventListener('click',e=>{if(e.target.id==='startBtn')sock.emit('start')});
 document.addEventListener('click',e=>{if(e.target.id==='toLobby'){if(P)dismissed=P.gid;render()}});
 $('#prompt').addEventListener('click',e=>{
